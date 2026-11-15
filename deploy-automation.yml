@@ -9,4 +9,4 @@
 
     - name: Output script execution logs
       debug:
-        msg: "{{ script_output.stdout_lines }}"
+        msg: "{{ script_output.stdout_lines | default([]) }}"
