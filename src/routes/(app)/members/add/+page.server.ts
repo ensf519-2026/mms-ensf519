@@ -1,5 +1,4 @@
-import type { Actions } from "./$types";
+import type { PageServerLoad } from "./$types";
 
-import { createClientActions } from "$lib/server/client-pages";
-
-export const actions = createClientActions satisfies Actions;
+// Static build: the create form is handled client-side (see hooks.client.ts).
+export const load: PageServerLoad = async () => ({});

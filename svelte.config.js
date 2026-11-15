@@ -1,21 +1,18 @@
-import adapter from '@sveltejs/adapter-cloudflare';
+import adapter from '@sveltejs/adapter-static';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 
 /** @type {import('@sveltejs/kit').Config} */
 const config = {
 	preprocess: vitePreprocess(),
 	kit: {
-		// adapter-auto only supports some environments, see https://svelte.dev/docs/kit/adapter-auto for a list.
-		// If your environment isn't supported, or you settled on a specific environment, switch out the adapter.
-		// See https://svelte.dev/docs/kit/adapters for more information about adapters.
-		// NOTE: FSII upload log requests are capped at 2 MiB inside the view page's
-		// applyLog action (FSII_UPLOAD_LOG_MAX_BYTES); the installed SvelteKit has
-		// removed kit.bodySizeLimit, so no framework-level body limit applies here.
+		// Every route is prerendered into plain HTML and served by nginx; there is
+		// no Workers/Node server at runtime. Data comes from the build-time SQLite
+		// snapshot (see src/lib/server/static-db.ts).
 		adapter: adapter({
-			platformProxy: {
-				// This course extract uses local D1 only. Avoid remote proxy startup.
-				remoteBindings: false
-			}
+			pages: 'build',
+			assets: 'build',
+			precompress: false,
+			strict: false
 		})
 	}
 };

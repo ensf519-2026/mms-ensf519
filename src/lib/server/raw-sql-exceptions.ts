@@ -1,4 +1,9 @@
 export const RAW_SQL_EXCEPTIONS = {
+    "static-build.d1-shim": {
+        files: ["src/lib/server/static-db.ts"],
+        reason: "The static build replaces the Cloudflare D1 binding with an in-memory SQLite database, so the shim has to prepare whatever SQL drizzle and the domain layer generate.",
+        removalCondition: "Remove together with the static build if the project returns to a Workers/D1 runtime.",
+    },
     "domain.complex-directory-and-search": {
         files: ["src/lib/server/domain.ts"],
         reason: "Directory search, pinyin matching, membership-state sorting, and cross-entity payer lookup still use dynamic SQL that is clearer as raw SQL.",

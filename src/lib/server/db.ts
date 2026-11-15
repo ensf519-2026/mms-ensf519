@@ -3,6 +3,7 @@ import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
 
 import { schema } from "./db-schema.ts";
 import { assertRawSqlReason, type RawSqlReasonKey } from "./raw-sql-exceptions.ts";
+import { getStaticD1Database, isStaticBuild } from "./static-db.ts";
 import {
     formatBusinessDate,
     formatBusinessDateTime,
@@ -35,7 +36,11 @@ function normalizeNaiveSqlDateTime(value: string): string | null {
 }
 
 export function getD1Db(platform?: App.Platform): D1Database {
-    const db = platform?.env.DB;
+    // During the static build there is no Workers runtime: fall back to the
+    // in-memory SQLite snapshot so prerendering can run the regular queries.
+    const db =
+        platform?.env.DB ??
+        (isStaticBuild() ? (getStaticD1Database() as unknown as D1Database) : undefined);
     if (!db) {
         throw new Error("数据库连接失败");
     }

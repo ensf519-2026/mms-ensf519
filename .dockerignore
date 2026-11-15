@@ -1,0 +1,11 @@
+node_modules
+.svelte-kit
+build
+.wrangler
+.agent-work
+.git
+.venv
+__pycache__
+demo_video.mov
+.DS_Store
+*.log
