@@ -185,3 +185,5 @@ projects, organizations, child members, and temporary participants.
 ## Original project
 
 Extracted from the private SCSC Membership Management System repository.
+
+Changes
