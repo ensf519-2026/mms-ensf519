@@ -33,3 +33,10 @@ vite.config.ts.timestamp-*
 .venv/
 __pycache__/
 *.pyc
+
+# CI / infrastructure
+.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.lock.hcl
+infra/ansible/inventory.ini

@@ -1,0 +1,53 @@
+# Rendered by Ansible (site.yml, tag k8s).
+# Each pod is the same nginx image serving the prerendered, read-only site;
+# the demo data is baked in at build time, so replicas need no shared state.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mms
+  labels:
+    app: mms
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: mms
+  template:
+    metadata:
+      labels:
+        app: mms
+    spec:
+      containers:
+        - name: mms
+          image: {{ image }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: {{ container_port }}
+          readinessProbe:
+            httpGet:
+              path: /home
+              port: {{ container_port }}
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            failureThreshold: 12
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 768Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mms
+  labels:
+    app: mms
+spec:
+  type: NodePort
+  selector:
+    app: mms
+  ports:
+    - port: 80
+      targetPort: {{ container_port }}
+      nodePort: {{ node_port }}

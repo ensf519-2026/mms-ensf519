@@ -1,0 +1,125 @@
+---
+# Configures the app server provisioned by Terraform.
+# Jenkins runs this playbook once per stage, selected by tag:
+#   --tags docker                        install Docker
+#   --tags container -e image=user/repo:tag   pull + run the app as a Docker container
+#   --tags k8s       -e image=user/repo:tag   install k3s + deploy 3 replicas behind a Service
+- name: MMS app server
+  hosts: app
+  become: true
+
+  vars:
+    container_name: mms
+    host_port: 8787       # public port on the app server
+    container_port: 80    # nginx inside the image
+    node_port: 30080
+    k8s_manifest_dir: /opt/mms
+
+  tasks:
+    # ---------- Docker ----------
+    - name: Install Docker and the Python Docker SDK
+      ansible.builtin.apt:
+        name:
+          - docker.io
+          - python3-docker
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      tags: [docker]
+
+    - name: Enable and start Docker
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+      tags: [docker]
+
+    - name: Allow the ubuntu user to run docker
+      ansible.builtin.user:
+        name: ubuntu
+        groups: docker
+        append: true
+      tags: [docker]
+
+    # ---------- Container ----------
+    - name: Require the image variable
+      ansible.builtin.assert:
+        that: image is defined and image | length > 0
+        fail_msg: "Pass the image with -e image=<dockerhub-user>/<repo>:<tag>"
+      tags: [container, k8s]
+
+    - name: Pull the app image from Docker Hub
+      community.docker.docker_image:
+        name: "{{ image }}"
+        source: pull
+        force_source: true
+      tags: [container]
+
+    - name: Run the app container
+      community.docker.docker_container:
+        name: "{{ container_name }}"
+        image: "{{ image }}"
+        state: started
+        recreate: true
+        restart_policy: unless-stopped
+        published_ports:
+          - "{{ host_port }}:{{ container_port }}"
+      tags: [container]
+
+    - name: Wait for the container to serve the app
+      ansible.builtin.uri:
+        url: "http://localhost:{{ host_port }}/home"
+        status_code: 200
+      register: container_health
+      retries: 30
+      delay: 5
+      until: container_health.status == 200
+      tags: [container]
+
+    # ---------- Kubernetes (k3s) ----------
+    - name: Install k3s
+      ansible.builtin.shell: curl -sfL https://get.k3s.io | sh -
+      args:
+        creates: /usr/local/bin/k3s
+      tags: [k8s]
+
+    - name: Wait for the k3s node to be Ready
+      ansible.builtin.command: k3s kubectl wait --for=condition=Ready node --all --timeout=120s
+      changed_when: false
+      tags: [k8s]
+
+    - name: Create the manifest directory
+      ansible.builtin.file:
+        path: "{{ k8s_manifest_dir }}"
+        state: directory
+        mode: "0755"
+      tags: [k8s]
+
+    - name: Render the Deployment and Service manifest
+      ansible.builtin.template:
+        src: templates/k8s.yml.j2
+        dest: "{{ k8s_manifest_dir }}/k8s.yml"
+        mode: "0644"
+      tags: [k8s]
+
+    - name: Apply the manifest
+      ansible.builtin.command: k3s kubectl apply -f {{ k8s_manifest_dir }}/k8s.yml
+      register: kubectl_apply
+      changed_when: "'configured' in kubectl_apply.stdout or 'created' in kubectl_apply.stdout"
+      tags: [k8s]
+
+    - name: Wait for the rollout to finish
+      ansible.builtin.command: k3s kubectl rollout status deployment/mms --timeout=300s
+      changed_when: false
+      tags: [k8s]
+
+    - name: Show deployment status
+      ansible.builtin.command: k3s kubectl get deployment,pods,service -l app=mms -o wide
+      register: k8s_status
+      changed_when: false
+      tags: [k8s]
+
+    - name: Print deployment status
+      ansible.builtin.debug:
+        var: k8s_status.stdout_lines
+      tags: [k8s]

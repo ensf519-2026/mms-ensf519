@@ -1,17 +1,29 @@
-﻿import unittest
+﻿import os
+import unittest
 from time import sleep, time_ns
 from selenium import webdriver
 from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
 
-BASE_URL = "http://localhost:8787"
-DELAY = 3
+# CI overrides: BASE_URL, SELENIUM_DELAY, HEADLESS=1 (see Jenkinsfile).
+BASE_URL = os.environ.get("BASE_URL", "http://localhost:8787").rstrip("/")
+DELAY = float(os.environ.get("SELENIUM_DELAY", "3"))
+HEADLESS = os.environ.get("HEADLESS") == "1"
+# The deployed app is a prerendered, read-only static site, so writes cannot persist.
+# Set WRITABLE_BACKEND=1 only when testing a server that saves changes.
+WRITABLE_BACKEND = os.environ.get("WRITABLE_BACKEND") == "1"
 
 
 class MMSBrowserTests(unittest.TestCase):
     def setUp(self):
-        self.driver = webdriver.Chrome()
+        options = webdriver.ChromeOptions()
+        if HEADLESS:
+            for arg in ("--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--window-size=1920,1080"):
+                options.add_argument(arg)
+        self.driver = webdriver.Chrome(options=options)
         self.addCleanup(self.driver.quit)
-        self.driver.maximize_window()
+        if not HEADLESS:
+            self.driver.maximize_window()
         self.driver.implicitly_wait(10)
         self.driver.get(BASE_URL)
         self.driver.add_cookie({"name": "PARAGLIDE_LOCALE", "value": "en", "path": "/"})
@@ -51,6 +63,10 @@ class MMSBrowserTests(unittest.TestCase):
         search = self.driver.find_element(By.CSS_SELECTOR, 'input[aria-label="Search member ID, name, or pinyin"]')
         search.send_keys("SCSC0001")
         sleep(DELAY)
+        # The search is debounced; wait for the table to filter rather than relying on DELAY.
+        WebDriverWait(self.driver, 10).until(
+            lambda d: len(d.find_elements(By.CSS_SELECTOR, 'tbody a[href^="/members/"]')) == 1
+        )
         results = self.driver.find_elements(By.CSS_SELECTOR, 'tbody a[href^="/members/"]')
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0].get_attribute("href"), BASE_URL + "/members/SCSC0001")
@@ -63,6 +79,7 @@ class MMSBrowserTests(unittest.TestCase):
         error = self.driver.find_element(By.CSS_SELECTOR, '[role="alert"]')
         self.assertEqual(error.text, "Enter valid member numbers or ranges.")
 
+    @unittest.skipUnless(WRITABLE_BACKEND, "static build is read-only: group create/rename/delete is not persisted")
     def test_interest_group(self):
         self.open_page("/interest-group/manage")
         name = "Test Group " + str(time_ns())

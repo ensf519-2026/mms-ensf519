@@ -5,7 +5,14 @@ build
 .agent-work
 .git
 .venv
-__pycache__
+.vscode
+.idea
+**/__pycache__
 demo_video.mov
 .DS_Store
 *.log
+tests/selenium/*.mp4
+tests/selenium/*.pdf
+*.deb
+infra
+Jenkinsfile

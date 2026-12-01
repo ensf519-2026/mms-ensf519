@@ -104,8 +104,64 @@ Start the app in another terminal (`bun run dev`) and run:
 .venv/bin/python -m unittest discover -s tests/selenium -p "test_*.py" -v
 ```
 
-`BASE_URL` and `DELAY` are configured at the top of `tests/selenium/test_browser.py`.
+Chrome opens with three-second viewing pauses at key steps. To change how the
+tests run, set these environment variables (defaults shown):
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `BASE_URL` | `http://localhost:8787` | App URL under test |
+| `SELENIUM_DELAY` | `3` | Seconds to pause at key steps |
+| `HEADLESS` | unset | `1` runs Chrome headless (used in CI) |
+
 Note that group create/rename/delete is not persisted in the static build.
+
+## CI/CD pipeline
+
+A push to `main` triggers the [Jenkinsfile](Jenkinsfile) through a GitHub webhook.
+Jenkins runs on its own Ubuntu EC2 server.
+
+```
+GitHub push ─► Jenkins (EC2 #1)
+  1 Build          bun install, prerender the static site into build/
+  2 Selenium       serve build/ with nginx (deploy/nginx.conf), headless Chrome tests
+  3 Docker Push    docker build + push <repo>:<build#> and :latest to Docker Hub
+  4 Terraform      infra/terraform ─► provisions EC2 #2 (app server), outputs its IP
+  5 Ansible        infra/ansible (SSH) ─► installs Docker
+  6 Run Container  pulls the image and runs it as container "mms" (host :8787 -> nginx :80)
+  7 Kubernetes     installs k3s ─► Deployment (3 replicas) + NodePort Service on :30080
+```
+
+The image ([Dockerfile](Dockerfile)) is the nginx static site described above. The
+interest-group Selenium test is skipped in CI because the static build is read-only.
+
+### Jenkins server setup (one time)
+
+1. Install Java and Jenkins, plus Node.js 22.13+ (for `node:sqlite`), bun, Python 3 with `venv`, Google Chrome,
+   Docker (`sudo usermod -aG docker jenkins`), Terraform, Ansible, and
+   `ansible-galaxy collection install community.docker` as the `jenkins` user.
+2. Install these plugins: Git, GitHub, Pipeline, Credentials Binding, SSH Agent and
+   Timestamper.
+3. Add these credentials:
+   - `dockerhub-creds`: a Docker Hub username with a password or access token.
+   - `app-server-ssh`: an SSH private key for the user `ubuntu`, matching an existing
+     EC2 key pair.
+   - `aws-creds`: a username/password credential with the access key ID as the
+     username and the secret key as the password. You can skip this if the Jenkins EC2
+     has an IAM role; then remove the `withCredentials` wrapper in the Terraform stage.
+4. Create a Pipeline job:
+   - Set it to "Pipeline script from SCM" and point it at this repo's `main` branch.
+   - Enable "GitHub hook trigger for GITScm polling".
+   - Set the `DOCKERHUB_REPO` and `AWS_KEY_NAME` parameter defaults. The Docker Hub
+     repo must be public so the app server can pull from it without logging in.
+5. In GitHub, go to Settings → Webhooks and add `http://<jenkins-host>:8080/github-webhook/`
+   with content type `application/json` and the push event.
+
+Terraform state is stored in `$JENKINS_HOME/terraform-state/mms-ensf519`, so every
+build reuses the same app server. To tear it down, run `terraform destroy` in
+`infra/terraform` with that state path. After a successful build, the app is at:
+
+- `http://<app-ip>:8787`: the Docker container
+- `http://<app-ip>:30080`: the Kubernetes Service
 
 ## Demo data
 
