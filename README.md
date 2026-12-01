@@ -117,19 +117,25 @@ Note that group create/rename/delete is not persisted in the static build.
 
 ## CI/CD pipeline
 
-A push to `main` triggers the [Jenkinsfile](Jenkinsfile) through a GitHub webhook.
+A push to `main` triggers a chain of 7 Jenkins jobs through a GitHub webhook. Each job
+has its own Jenkinsfile in [ci/](ci/) and starts the next one only if it succeeds.
 Jenkins runs on its own Ubuntu EC2 server.
 
 ```
 GitHub push ─► Jenkins (EC2 #1)
-  1 Build          bun install, prerender the static site into build/
-  2 Selenium       serve build/ with nginx (deploy/nginx.conf), headless Chrome tests
-  3 Docker Push    docker build + push <repo>:<build#> and :latest to Docker Hub
-  4 Terraform      infra/terraform ─► provisions EC2 #2 (app server), outputs its IP
-  5 Ansible        infra/ansible (SSH) ─► installs Docker
-  6 Run Container  pulls the image and runs it as container "mms" (host :8787 -> nginx :80)
-  7 Kubernetes     installs k3s ─► Deployment (3 replicas) + NodePort Service on :30080
+  J1-Build         bun install, prerender the static site into build/
+  J2-Selenium      serve build/ with nginx (deploy/nginx.conf), headless Chrome tests
+  J3-DockerPush    docker build + push <repo>:<tag> and :latest to Docker Hub
+  J4-Terraform     infra/terraform ─► provisions EC2 #2 (app server), outputs its IP
+  J5-Ansible       infra/ansible (SSH) ─► installs Docker
+  J6-RunContainer  pulls the image and runs it as container "mms" (host :8787 -> nginx :80)
+  J7-Kubernetes    installs k3s ─► Deployment (3 replicas) + NodePort Service on :30080
 ```
+
+All 7 jobs share one workspace (`/var/lib/jenkins/workspace/mms-shared`), so later jobs
+use J1's checkout and build output. J1's build number becomes the image tag, and it is
+passed down the chain as the `IMAGE_TAG` parameter. From J4 on, the app server IP is
+passed along too, as `APP_SERVER_IP`.
 
 The image ([Dockerfile](Dockerfile)) is the nginx static site described above. The
 interest-group Selenium test is skipped in CI because the static build is read-only.
@@ -141,18 +147,18 @@ interest-group Selenium test is skipped in CI because the static build is read-o
    `ansible-galaxy collection install community.docker` as the `jenkins` user.
 2. Install these plugins: Git, GitHub, Pipeline, Credentials Binding, SSH Agent and
    Timestamper.
-3. Add these credentials:
-   - `dockerhub-creds`: a Docker Hub username with a password or access token.
-   - `app-server-ssh`: an SSH private key for the user `ubuntu`, matching an existing
-     EC2 key pair.
-   - `aws-creds`: a username/password credential with the access key ID as the
-     username and the secret key as the password. You can skip this if the Jenkins EC2
-     has an IAM role; then remove the `withCredentials` wrapper in the Terraform stage.
-4. Create a Pipeline job:
-   - Set it to "Pipeline script from SCM" and point it at this repo's `main` branch.
-   - Enable "GitHub hook trigger for GITScm polling".
-   - Set the `DOCKERHUB_REPO` and `AWS_KEY_NAME` parameter defaults. The Docker Hub
-     repo must be public so the app server can pull from it without logging in.
+3. Add the Docker Hub, AWS and SSH credentials. Their IDs are referenced in the `ci/*.Jenkinsfile`
+   files (`withCredentials` / `sshagent`). The Docker Hub repo must be public so the app
+   server can pull from it without logging in.
+4. Create the 7 jobs and the `MMS-CICD` view with [ci/create-jobs.sh](ci/create-jobs.sh).
+   You need an API token, which you create under your Jenkins user → **Security** →
+   **API Token**:
+
+   ```bash
+   JENKINS_URL=http://<jenkins-host>:8080 JENKINS_USER=<admin> JENKINS_TOKEN=<api-token> bash ci/create-jobs.sh
+   ```
+
+   Then run **J1-Build** once by hand to register its GitHub push trigger.
 5. In GitHub, go to Settings → Webhooks and add `http://<jenkins-host>:8080/github-webhook/`
    with content type `application/json` and the push event.
 
